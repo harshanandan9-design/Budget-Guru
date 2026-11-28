@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "UserFinanceProfile": {
+      "title": "UserFinanceProfile",
+      "description": "User-level financial settings, uncertainty insurance checklist, cached AI insights, and gamification progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "monthlyWorkHours": { "type": "integer" },
+        "currencyCode": { "type": "string", "enum": ["INR", "USD", "EUR"] },
+        "emergencyTargetMonths": { "type": "integer" },
+        "hasHealthInsurance": { "type": "boolean" },
+        "hasTermLifeInsurance": { "type": "boolean" },
+        "hasDisabilityCover": { "type": "boolean" },
+        "healthCoverAmount": { "type": "number" },
+        "termCoverAmount": { "type": "number" },
+        "xp": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "resistedImpulseCount": { "type": "integer" },
+        "unlockedBadges": { "type": "array" },
+        "onboardingCompleted": { "type": "boolean" },
+        "allocationNecessitiesPct": { "type": "integer" },
+        "allocationUsefulPct": { "type": "integer" },
+        "allocationWantsPct": { "type": "integer" },
+        "allocationLuxuryPct": { "type": "integer" },
+        "allocationFuturePct": { "type": "integer" },
+        "cachedInsightObservation": { "type": "string" },
+        "cachedInsightRisk": { "type": "string" },
+        "cachedInsightOpportunity": { "type": "string" },
+        "cachedInsightReminder": { "type": "string" },
+        "cachedInsightMotivation": { "type": "string" },
+        "cachedInsightHash": { "type": "string" },
+        "cachedSafetyPlan": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": [
+        "userId", "displayName", "monthlyWorkHours", "currencyCode",
+        "emergencyTargetMonths", "hasHealthInsurance", "hasTermLifeInsurance",
+        "hasDisabilityCover", "healthCoverAmount", "termCoverAmount",
+        "xp", "streakDays", "resistedImpulseCount", "unlockedBadges",
+        "onboardingCompleted", "allocationNecessitiesPct", "allocationUsefulPct",
+        "allocationWantsPct", "allocationLuxuryPct", "allocationFuturePct",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CashFlowItem": {
+      "title": "CashFlowItem",
+      "description": "Monthly income, fixed commitment, debt, savings, or investment line item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "groupType": { "type": "string", "enum": ["INCOME", "COMMITMENT_FIXED", "COMMITMENT_DEBT", "SAVINGS", "INVESTMENT"] },
+        "category": { "type": "string" },
+        "monthlyAmount": { "type": "number" },
+        "balanceAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "groupType", "category", "monthlyAmount", "balanceAmount", "createdAt", "updatedAt"]
+    },
+    "BudgetExpense": {
+      "title": "BudgetExpense",
+      "description": "Logged disposable expense inside Necessities, Useful, Wants, or Luxury.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "bucket": { "type": "string", "enum": ["NECESSITIES", "USEFUL", "WANTS", "LUXURY"] },
+        "amount": { "type": "number" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "bucket", "amount", "note", "createdAt", "updatedAt"]
+    },
+    "FuturePurchaseItem": {
+      "title": "FuturePurchaseItem",
+      "description": "Planned future purchase with cost, priority, target date, savings progress, and status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "cost": { "type": "number" },
+        "savedAmount": { "type": "number" },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "targetDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["SAVING", "COOLING", "BOUGHT", "RECONSIDERED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "cost", "savedAmount", "priority", "targetDate", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "WealthGoal": {
+      "title": "WealthGoal",
+      "description": "Long-term financial goal such as House, Car, Travel, Startup, or Retirement.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "goalType": { "type": "string", "enum": ["HOUSE", "CAR", "TRAVEL", "STARTUP", "RETIREMENT", "CUSTOM"] },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "targetYear": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "goalType", "targetAmount", "currentAmount", "targetYear", "createdAt", "updatedAt"]
+    },
+    "PurchaseCheckRecord": {
+      "title": "PurchaseCheckRecord",
+      "description": "Pre-purchase AI advisor evaluation record for behavioral accountability and discipline scoring.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "cost": { "type": "number" },
+        "hoursOfWork": { "type": "number" },
+        "classification": { "type": "string", "enum": ["NEED", "USEFUL", "WANT", "LUXURY"] },
+        "verdict": { "type": "string", "enum": ["BUY_NOW", "DELAY", "SAVE_FIRST", "AVOID"] },
+        "reasoning": { "type": "string" },
+        "outcome": { "type": "string", "enum": ["PENDING", "RESISTED", "SAVED_LATER", "BOUGHT"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemName", "cost", "hoursOfWork", "classification", "verdict", "reasoning", "outcome", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserFinanceProfile" },
+      "description": "User financial profile, settings, cached insights, and gamification state."
+    },
+    "/users/{userId}/cash_flows/{itemId}": {
+      "schema": { "$ref": "#/entities/CashFlowItem" },
+      "description": "Income, commitments, savings, and investment items for the user."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/BudgetExpense" },
+      "description": "Disposable income spending logs per bucket."
+    },
+    "/users/{userId}/future_purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/FuturePurchaseItem" },
+      "description": "Future purchase queue with priority, savings progress, and status."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/WealthGoal" },
+      "description": "Long-term financial goals."
+    },
+    "/users/{userId}/purchase_checks/{checkId}": {
+      "schema": { "$ref": "#/entities/PurchaseCheckRecord" },
+      "description": "AI Purchase Advisor evaluation logs."
+    }
+  }
+}

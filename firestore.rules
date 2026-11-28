@@ -1,0 +1,256 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestampsCreate(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTimestampsUpdate(data) {
+      return data.createdAt == existing().createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.monthlyWorkHours is int && data.monthlyWorkHours >= 1 && data.monthlyWorkHours <= 744 &&
+             data.currencyCode in ['INR', 'USD', 'EUR'] &&
+             data.emergencyTargetMonths is int && data.emergencyTargetMonths >= 1 && data.emergencyTargetMonths <= 36 &&
+             data.hasHealthInsurance is bool &&
+             data.hasTermLifeInsurance is bool &&
+             data.hasDisabilityCover is bool &&
+             data.healthCoverAmount is number && data.healthCoverAmount >= 0 && data.healthCoverAmount <= 1000000000 &&
+             data.termCoverAmount is number && data.termCoverAmount >= 0 && data.termCoverAmount <= 1000000000 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 1000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
+             data.resistedImpulseCount is int && data.resistedImpulseCount >= 0 && data.resistedImpulseCount <= 100000 &&
+             data.unlockedBadges is list && data.unlockedBadges.size() <= 20 &&
+             (data.unlockedBadges.size() == 0 || (data.unlockedBadges[0] is string && data.unlockedBadges[0].size() <= 60)) &&
+             data.onboardingCompleted is bool &&
+             data.allocationNecessitiesPct is int && data.allocationNecessitiesPct >= 0 && data.allocationNecessitiesPct <= 100 &&
+             data.allocationUsefulPct is int && data.allocationUsefulPct >= 0 && data.allocationUsefulPct <= 100 &&
+             data.allocationWantsPct is int && data.allocationWantsPct >= 0 && data.allocationWantsPct <= 100 &&
+             data.allocationLuxuryPct is int && data.allocationLuxuryPct >= 0 && data.allocationLuxuryPct <= 100 &&
+             data.allocationFuturePct is int && data.allocationFuturePct >= 0 && data.allocationFuturePct <= 100 &&
+             (!('cachedInsightObservation' in data) || (data.cachedInsightObservation is string && data.cachedInsightObservation.size() <= 600)) &&
+             (!('cachedInsightRisk' in data) || (data.cachedInsightRisk is string && data.cachedInsightRisk.size() <= 600)) &&
+             (!('cachedInsightOpportunity' in data) || (data.cachedInsightOpportunity is string && data.cachedInsightOpportunity.size() <= 600)) &&
+             (!('cachedInsightReminder' in data) || (data.cachedInsightReminder is string && data.cachedInsightReminder.size() <= 600)) &&
+             (!('cachedInsightMotivation' in data) || (data.cachedInsightMotivation is string && data.cachedInsightMotivation.size() <= 600)) &&
+             (!('cachedInsightHash' in data) || (data.cachedInsightHash is string && data.cachedInsightHash.size() <= 128)) &&
+             (!('cachedSafetyPlan' in data) || (data.cachedSafetyPlan is string && data.cachedSafetyPlan.size() <= 1500));
+    }
+
+    function isValidCashFlow(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.groupType in ['INCOME', 'COMMITMENT_FIXED', 'COMMITMENT_DEBT', 'SAVINGS', 'INVESTMENT'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.monthlyAmount is number && data.monthlyAmount >= 0 && data.monthlyAmount <= 1000000000 &&
+             data.balanceAmount is number && data.balanceAmount >= 0 && data.balanceAmount <= 10000000000;
+    }
+
+    function isValidExpense(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.bucket in ['NECESSITIES', 'USEFUL', 'WANTS', 'LUXURY'] &&
+             data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+             data.note is string && data.note.size() <= 200;
+    }
+
+    function isValidFuturePurchase(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.cost is number && data.cost > 0 && data.cost <= 1000000000 &&
+             data.savedAmount is number && data.savedAmount >= 0 && data.savedAmount <= 1000000000 &&
+             data.priority in ['HIGH', 'MEDIUM', 'LOW'] &&
+             data.targetDate is string && data.targetDate.size() >= 1 && data.targetDate.size() <= 30 &&
+             data.status in ['SAVING', 'COOLING', 'BOUGHT', 'RECONSIDERED'] &&
+             data.notes is string && data.notes.size() <= 300;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.goalType in ['HOUSE', 'CAR', 'TRAVEL', 'STARTUP', 'RETIREMENT', 'CUSTOM'] &&
+             data.targetAmount is number && data.targetAmount > 0 && data.targetAmount <= 10000000000 &&
+             data.currentAmount is number && data.currentAmount >= 0 && data.currentAmount <= 10000000000 &&
+             data.targetYear is int && data.targetYear >= 2025 && data.targetYear <= 2100;
+    }
+
+    function isValidPurchaseCheck(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.cost is number && data.cost > 0 && data.cost <= 1000000000 &&
+             data.hoursOfWork is number && data.hoursOfWork >= 0 && data.hoursOfWork <= 1000000 &&
+             data.classification in ['NEED', 'USEFUL', 'WANT', 'LUXURY'] &&
+             data.verdict in ['BUY_NOW', 'DELAY', 'SAVE_FIRST', 'AVOID'] &&
+             data.reasoning is string && data.reasoning.size() >= 1 && data.reasoning.size() <= 1000 &&
+             data.outcome in ['PENDING', 'RESISTED', 'SAVED_LATER', 'BOUGHT'];
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'monthlyWorkHours', 'currencyCode',
+                         'emergencyTargetMonths', 'hasHealthInsurance', 'hasTermLifeInsurance',
+                         'hasDisabilityCover', 'healthCoverAmount', 'termCoverAmount',
+                         'xp', 'streakDays', 'resistedImpulseCount', 'unlockedBadges',
+                         'onboardingCompleted', 'allocationNecessitiesPct', 'allocationUsefulPct',
+                         'allocationWantsPct', 'allocationLuxuryPct', 'allocationFuturePct',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'monthlyWorkHours', 'currencyCode',
+                         'emergencyTargetMonths', 'hasHealthInsurance', 'hasTermLifeInsurance',
+                         'hasDisabilityCover', 'healthCoverAmount', 'termCoverAmount',
+                         'xp', 'streakDays', 'resistedImpulseCount', 'unlockedBadges',
+                         'onboardingCompleted', 'allocationNecessitiesPct', 'allocationUsefulPct',
+                         'allocationWantsPct', 'allocationLuxuryPct', 'allocationFuturePct',
+                         'cachedInsightObservation', 'cachedInsightRisk', 'cachedInsightOpportunity',
+                         'cachedInsightReminder', 'cachedInsightMotivation', 'cachedInsightHash',
+                         'cachedSafetyPlan', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestampsCreate(incoming()) &&
+                       isValidProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       isValidTimestampsUpdate(incoming()) && (
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'monthlyWorkHours', 'currencyCode', 'onboardingCompleted', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'allocationNecessitiesPct', 'allocationUsefulPct', 'allocationWantsPct',
+                           'allocationLuxuryPct', 'allocationFuturePct', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'emergencyTargetMonths', 'hasHealthInsurance', 'hasTermLifeInsurance',
+                           'hasDisabilityCover', 'healthCoverAmount', 'termCoverAmount', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'xp', 'streakDays', 'resistedImpulseCount', 'unlockedBadges', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'cachedInsightObservation', 'cachedInsightRisk', 'cachedInsightOpportunity',
+                           'cachedInsightReminder', 'cachedInsightMotivation', 'cachedInsightHash', 'updatedAt'
+                         ]) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'cachedSafetyPlan', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /cash_flows/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(itemId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'groupType', 'category', 'monthlyAmount', 'balanceAmount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'groupType', 'category', 'monthlyAmount', 'balanceAmount', 'createdAt', 'updatedAt']) &&
+                         isValidTimestampsCreate(incoming()) &&
+                         isValidCashFlow(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(itemId) &&
+                         isValidCashFlow(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'groupType', 'category', 'monthlyAmount', 'balanceAmount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(expenseId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'bucket', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'bucket', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidTimestampsCreate(incoming()) &&
+                         isValidExpense(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(expenseId) &&
+                         isValidExpense(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'bucket', 'amount', 'note', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /future_purchases/{purchaseId} {
+        allow get: if isOwner(userId) && isValidId(purchaseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(purchaseId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'cost', 'savedAmount', 'priority', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'cost', 'savedAmount', 'priority', 'targetDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidTimestampsCreate(incoming()) &&
+                         isValidFuturePurchase(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(purchaseId) &&
+                         isValidFuturePurchase(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'cost', 'savedAmount', 'priority', 'targetDate', 'status', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(purchaseId);
+      }
+
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'goalType', 'targetAmount', 'currentAmount', 'targetYear', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'goalType', 'targetAmount', 'currentAmount', 'targetYear', 'createdAt', 'updatedAt']) &&
+                         isValidTimestampsCreate(incoming()) &&
+                         isValidGoal(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+                         isValidGoal(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'goalType', 'targetAmount', 'currentAmount', 'targetYear', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      match /purchase_checks/{checkId} {
+        allow get: if isOwner(userId) && isValidId(checkId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(checkId) &&
+                         incoming().keys().hasAll(['userId', 'itemName', 'cost', 'hoursOfWork', 'classification', 'verdict', 'reasoning', 'outcome', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'itemName', 'cost', 'hoursOfWork', 'classification', 'verdict', 'reasoning', 'outcome', 'createdAt', 'updatedAt']) &&
+                         isValidTimestampsCreate(incoming()) &&
+                         isValidPurchaseCheck(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(checkId) &&
+                         isValidPurchaseCheck(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         isValidTimestampsUpdate(incoming()) &&
+                         existing().outcome in ['PENDING', 'SAVED_LATER'] &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['outcome', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(checkId);
+      }
+    }
+  }
+}
