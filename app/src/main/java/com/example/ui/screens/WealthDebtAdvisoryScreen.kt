@@ -71,6 +71,7 @@ import com.example.ui.theme.ChartSavings
 import com.example.ui.theme.MonoFigureMedium
 import com.example.ui.theme.MonoFigureSmall
 import com.example.viewmodel.AdvisoryReportState
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.WealthDebtDraftState
 import java.util.Locale
@@ -81,7 +82,9 @@ fun WealthDebtAdvisoryScreen(
     draft: WealthDebtDraftState,
     advisoryConfig: AdvisoryProfileConfig,
     advisoryReportState: AdvisoryReportState,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     isDesktopView: Boolean,
+    onOpenAiSetup: () -> Unit = {},
     onUpdateDraft: ((WealthDebtDraftState) -> WealthDebtDraftState) -> Unit,
     onSyncLiveMetrics: () -> Unit,
     onUpdateAdvisoryConfig: (AdvisoryProfileConfig) -> Unit,
@@ -149,6 +152,17 @@ fun WealthDebtAdvisoryScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (aiConnectionState !is AiConnectionState.Connected) {
+            item(key = "advisory_ai_status_banner") {
+                PersonalAiBanner(
+                    aiConnectionState = aiConnectionState,
+                    onOpenAiSetup = onOpenAiSetup,
+                    modifier = Modifier
+                        .widthIn(max = maxContainerWidth)
+                        .fillMaxWidth()
+                )
+            }
+        }
         if (isDesktopView) {
             item(key = "desktop_top_advisory_cards") {
                 Row(
@@ -230,19 +244,22 @@ fun WealthDebtAdvisoryScreen(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
                                         text = advisoryReportState.message,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.weight(1f)
+                                        color = MaterialTheme.colorScheme.onErrorContainer
                                     )
-                                    TextButton(onClick = onDismissReport) { Text("Dismiss") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = onOpenAiSetup) {
+                                            Text("Attach / Repair AI")
+                                        }
+                                        TextButton(onClick = onDismissReport) { Text("Dismiss") }
+                                    }
                                 }
                             }
                         }

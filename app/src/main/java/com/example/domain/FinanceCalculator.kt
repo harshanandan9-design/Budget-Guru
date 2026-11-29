@@ -119,6 +119,7 @@ object FinanceCalculator {
         val budgetComplianceScore = when {
             totalIncome <= 0.0 -> 40
             disposableIncome < 0.0 -> 25
+            totalAllocatedNonFuture <= 0.0 && totalSpent > 0.0 -> 25
             totalAllocatedNonFuture <= 0.0 -> 70
             totalSpent <= totalAllocatedNonFuture -> 95
             else -> max(20, (95 - ((totalSpent - totalAllocatedNonFuture) / totalAllocatedNonFuture * 70)).roundToInt())

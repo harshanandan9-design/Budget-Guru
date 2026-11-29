@@ -63,9 +63,10 @@ object AdvisoryCalculator {
         // Priority 3: High-Interest Debt
         val debtToIncome = if (metrics.totalIncome > 0.0) metrics.totalDebtCommitments / metrics.totalIncome else 0.0
         val hasDebt = metrics.totalLiabilities > 0.0 || metrics.totalDebtCommitments > 0.0
-        val p3Healthy = !hasDebt || (debtToIncome <= 0.15 && debtAprPct < 10.0)
+        val p3Healthy = !hasDebt || (metrics.totalIncome > 0.0 && debtToIncome <= 0.15 && debtAprPct < 10.0)
         val p3Progress = when {
             !hasDebt -> 1f
+            metrics.totalIncome <= 0.0 -> 0.2f
             debtAprPct >= 14.0 -> (1.0 - min(0.85, debtToIncome * 2.0)).toFloat().coerceIn(0.15f, 0.8f)
             else -> (1.0 - min(0.65, debtToIncome * 1.5)).toFloat().coerceIn(0.25f, 0.9f)
         }
@@ -206,31 +207,45 @@ object AdvisoryCalculator {
             RiskTolerance.AGGRESSIVE -> 45.0
         }
 
-        // Enforce Decision Hierarchy guardrails: never overweight investing while emergency < 3 mos or high-APR debt > 15%
+        // Enforce Decision Hierarchy guardrails: never overweight investing while emergency < 3 mos, high-APR debt >= 14%, or low understanding
         if (metrics.emergencyCoverageMonths < 3.0) {
             investWeight = min(investWeight, 10.0)
         }
         if (hasHighCostDebt && debtAprPct >= 14.0) {
             investWeight = min(investWeight, 15.0)
         }
+        if (config.understandingChecksCount < 3) {
+            investWeight = min(investWeight, 10.0)
+        }
 
         val totalWeight = max(1.0, debtWeight + emergencyWeight + goalWeight + investWeight)
-        var debtPct = ((debtWeight / totalWeight) * 100.0).roundToInt()
-        var emergencyPct = ((emergencyWeight / totalWeight) * 100.0).roundToInt()
-        var goalPct = ((goalWeight / totalWeight) * 100.0).roundToInt()
-        var investPct = (100 - debtPct - emergencyPct - goalPct).coerceAtLeast(0)
+        val rawWeights = doubleArrayOf(debtWeight, emergencyWeight, goalWeight, investWeight)
+        val pcts = IntArray(4) { ((rawWeights[it] / totalWeight) * 100.0).roundToInt().coerceIn(0, 100) }
 
-        // Ensure exact sum = 100
-        val sum = debtPct + emergencyPct + goalPct + investPct
-        if (sum != 100) {
-            emergencyPct = (emergencyPct + (100 - sum)).coerceAtLeast(0)
+        // Guarantee exact sum = 100 with non-negative percentages under all combinations
+        var diff = 100 - pcts.sum()
+        while (diff != 0) {
+            val idx = if (diff > 0) {
+                pcts.indices.maxByOrNull { rawWeights[it] } ?: 0
+            } else {
+                pcts.indices.filter { pcts[it] > 0 }.maxByOrNull { pcts[it] } ?: 0
+            }
+            pcts[idx] = (pcts[idx] + if (diff > 0) 1 else -1).coerceIn(0, 100)
+            diff = 100 - pcts.sum()
         }
+
+        val debtPct = pcts[0]
+        val emergencyPct = pcts[1]
+        val goalPct = pcts[2]
+        val investPct = pcts[3]
 
         val reason = when {
             metrics.emergencyCoverageMonths < 3.0 ->
                 "Priority 2 First: Your emergency runway (${String.format(Locale.US, "%.1f", metrics.emergencyCoverageMonths)}m) is below 3 months, so cash reserves take top priority."
             hasHighCostDebt ->
                 "Priority 3 Shield: With debt around ${String.format(Locale.US, "%.1f", debtAprPct)}% APR, reducing expensive interest delivers a guaranteed risk-free return."
+            config.understandingChecksCount < 3 ->
+                "Learn Before Investing: Complete at least 3 of 4 Understanding Checks under Ready & Learn before scaling investment exposure."
             runwayRatio < 1.0 ->
                 "Balanced Buffer & Growth: Continuing toward your ${recommendedMonths}-month safety target while funding goals and diversified long-term assets."
             else ->
@@ -265,6 +280,12 @@ object AdvisoryCalculator {
         val safeReturn = expectedAnnualReturnPct.coerceIn(0.0, 35.0)
 
         if (safeBalance <= 0.0) {
+            val monthlyInvestRateZeroDebt = (safeReturn / 100.0) / 12.0
+            var projectedVal = 0.0
+            for (m in 1..12) {
+                projectedVal = (projectedVal + safeExtra) * (1.0 + monthlyInvestRateZeroDebt)
+            }
+            val projectedGain = max(0.0, projectedVal - safeExtra * 12.0)
             return DebtVsInvestComparison(
                 loanBalance = 0.0,
                 loanAprPct = safeApr,
@@ -277,9 +298,9 @@ object AdvisoryCalculator {
                 baselineTotalInterest = 0.0,
                 acceleratedTotalInterest = 0.0,
                 guaranteedInterestSaved = 0.0,
-                projectedInvestmentValue = safeExtra * 12.0,
-                projectedInvestmentGain = 0.0,
-                netOptionABenefitOverB = 0.0,
+                projectedInvestmentValue = projectedVal,
+                projectedInvestmentGain = projectedGain,
+                netOptionABenefitOverB = -projectedGain,
                 emiCoversMonthlyInterest = true,
                 recommendedLean = "You have zero debt balance entered—surplus cash can focus on Emergency Reserves, Goals, and Diversified Long-Term Investing."
             )
@@ -287,8 +308,8 @@ object AdvisoryCalculator {
 
         val monthlyDebtRate = (safeApr / 100.0) / 12.0
         val firstMonthInterest = safeBalance * monthlyDebtRate
-        val emiCoversInterest = safeApr == 0.0 || safeEmi > firstMonthInterest + 1.0
-        val accelCoversInterest = safeApr == 0.0 || (safeEmi + safeExtra) > firstMonthInterest + 1.0
+        val emiCoversInterest = safeApr == 0.0 || safeEmi > firstMonthInterest + 0.01
+        val accelCoversInterest = safeApr == 0.0 || (safeEmi + safeExtra) > firstMonthInterest + 0.01
 
         fun simulateAmortizingPayoff(monthlyPayment: Double, maxMonths: Int = 600): Pair<Int, Double> {
             if (monthlyPayment <= 0.0) return maxMonths to (safeBalance * monthlyDebtRate * min(maxMonths, 60))
@@ -395,6 +416,7 @@ object AdvisoryCalculator {
         val debtToIncome = if (metrics.totalIncome > 0.0) metrics.totalDebtCommitments / metrics.totalIncome else 0.0
         val debtScore = when {
             metrics.totalLiabilities <= 0.0 && metrics.totalDebtCommitments <= 0.0 -> 100
+            metrics.totalIncome <= 0.0 -> 20
             debtToIncome <= 0.15 -> 80
             debtToIncome <= 0.30 -> 55
             debtToIncome <= 0.45 -> 30

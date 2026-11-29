@@ -340,8 +340,9 @@ private val inrNumberFormat = object : ThreadLocal<NumberFormat>() {
 }
 
 fun formatCurrency(amount: Double, currencyCode: String = "INR"): String {
-    val negative = amount < 0
-    val rounded = abs(amount).roundToLong()
+    val safeAmount = if (amount.isFinite()) amount else 0.0
+    val rounded = abs(safeAmount).roundToLong()
+    val negative = safeAmount < 0.0 && rounded > 0L
     val formatter = when (currencyCode) {
         "USD" -> usdNumberFormat.get()!!
         "EUR" -> eurNumberFormat.get()!!

@@ -194,7 +194,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Your financial OS syncs securely to your private cloud account.",
+                    text = "Your financial OS syncs privately with your account. After signing in, a 3-step setup helps you attach your own free Google AI Studio key to power your Advisor & Guru.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

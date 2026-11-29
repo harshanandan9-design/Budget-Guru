@@ -3,8 +3,11 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AiConnectionException
 import com.example.data.FinanceFirestoreRepository
 import com.example.data.GeminiAiRepository
+import com.example.data.UserAiKeyStore
+import com.example.data.UserAiModelOption
 import com.example.domain.FinanceCalculator
 import com.example.model.AdvisoryProfileConfig
 import com.example.model.AllocationBucket
@@ -160,16 +163,41 @@ data class AchievementEvent(
     val xpGained: Long
 )
 
+sealed interface AiConnectionState {
+    data object NotConfigured : AiConnectionState
+    data class Connected(
+        val modelOption: UserAiModelOption,
+        val maskedKey: String,
+        val latencyMs: Long
+    ) : AiConnectionState
+    data class Broken(
+        val title: String,
+        val guidance: String,
+        val technicalDetail: String,
+        val modelOption: UserAiModelOption,
+        val maskedKey: String?
+    ) : AiConnectionState
+}
+
+sealed interface AiVerificationUiState {
+    data object Idle : AiVerificationUiState
+    data object Verifying : AiVerificationUiState
+    data class Verified(val modelOption: UserAiModelOption, val latencyMs: Long) : AiVerificationUiState
+    data class Failed(val title: String, val guidance: String, val detail: String) : AiVerificationUiState
+}
+
 @OptIn(FlowPreview::class)
 class FinanceOsViewModel(
     private val firestoreRepo: FinanceFirestoreRepository,
     private val aiRepo: GeminiAiRepository,
+    private val keyStore: UserAiKeyStore,
     private val currentUserId: String,
     private val initialDisplayName: String
 ) : ViewModel() {
 
     private var lastAutoInsightHash: String? = null
     private var insightsJob: Job? = null
+    private var pendingRetryAction: (() -> Unit)? = null
     private val gamificationMutex = Mutex()
     @Volatile
     private var profileInitialized = false
@@ -177,6 +205,7 @@ class FinanceOsViewModel(
     private var highestKnownStreak = 1L
     private var highestKnownResisted = 0L
     private var knownBadges: Set<String> = emptySet()
+    private val rewardedReconsideredPurchaseIds = mutableSetOf<String>()
 
     val uiState: StateFlow<FinanceOsUiState> = combine(
         firestoreRepo.observeProfile(currentUserId),
@@ -274,6 +303,26 @@ class FinanceOsViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _aiConnectionState = MutableStateFlow<AiConnectionState>(loadInitialAiConnectionState())
+    val aiConnectionState: StateFlow<AiConnectionState> = _aiConnectionState.asStateFlow()
+
+    private val _showAiSetupDialog = MutableStateFlow(!keyStore.hasApiKey(currentUserId))
+    val showAiSetupDialog: StateFlow<Boolean> = _showAiSetupDialog.asStateFlow()
+
+    private val _aiVerificationState = MutableStateFlow<AiVerificationUiState>(AiVerificationUiState.Idle)
+    val aiVerificationState: StateFlow<AiVerificationUiState> = _aiVerificationState.asStateFlow()
+
+    private fun loadInitialAiConnectionState(): AiConnectionState {
+        val masked = keyStore.getMaskedApiKey(currentUserId)
+        val model = keyStore.getModelOption(currentUserId)
+        val latency = keyStore.getLastVerifiedLatencyMs(currentUserId)
+        return if (!masked.isNullOrBlank()) {
+            AiConnectionState.Connected(model, masked, latency)
+        } else {
+            AiConnectionState.NotConfigured
+        }
+    }
+
     init {
         viewModelScope.launch {
             val initResult = firestoreRepo.ensureProfileInitialized(initialDisplayName)
@@ -356,6 +405,117 @@ class FinanceOsViewModel(
         _snackbarMessage.value = null
     }
 
+    fun openAiSetupDialog() {
+        _aiVerificationState.value = AiVerificationUiState.Idle
+        _showAiSetupDialog.value = true
+    }
+
+    fun dismissAiSetupDialog() {
+        _showAiSetupDialog.value = false
+        _aiVerificationState.value = AiVerificationUiState.Idle
+    }
+
+    fun verifyAndAttachUserAiKey(rawKey: String, modelOption: UserAiModelOption) {
+        if (_aiVerificationState.value is AiVerificationUiState.Verifying) return
+        viewModelScope.launch {
+            _aiVerificationState.value = AiVerificationUiState.Verifying
+            val result = aiRepo.verifyAndAttachKey(rawKey, modelOption)
+            result.onSuccess { verified ->
+                val masked = keyStore.getMaskedApiKey(currentUserId).orEmpty()
+                _aiConnectionState.value = AiConnectionState.Connected(
+                    modelOption = verified.modelOption,
+                    maskedKey = masked,
+                    latencyMs = verified.latencyMs
+                )
+                _aiVerificationState.value = AiVerificationUiState.Verified(
+                    modelOption = verified.modelOption,
+                    latencyMs = verified.latencyMs
+                )
+                _showAiSetupDialog.value = false
+                _snackbarMessage.value = "Personal AI attached (${verified.modelOption.displayName}, ${verified.latencyMs}ms)!"
+
+                val toRetry = pendingRetryAction
+                pendingRetryAction = null
+                if (toRetry != null) {
+                    toRetry()
+                } else {
+                    val ready = uiState.value as? FinanceOsUiState.Ready
+                    if (ready != null &&
+                        ready.profile.cachedInsightObservation.isBlank() &&
+                        ready.metrics.totalIncome > 0.0 &&
+                        _insightsState.value !is InsightsState.Success
+                    ) {
+                        refreshDashboardInsightsInternal(ready.profile, ready.metrics, ready.goals)
+                    }
+                }
+            }.onFailure { err ->
+                val aiErr = err as? AiConnectionException
+                val title = aiErr?.userTitle ?: "Could Not Attach AI Key"
+                val guidance = aiErr?.userGuidance ?: "Double-check your key from Google AI Studio and try again."
+                val detail = err.localizedMessage ?: "Verification failed."
+                _aiVerificationState.value = AiVerificationUiState.Failed(
+                    title = title,
+                    guidance = guidance,
+                    detail = detail
+                )
+            }
+        }
+    }
+
+    fun verifyAndAttachSavedKey(modelOption: UserAiModelOption) {
+        val savedKey = keyStore.getApiKey(currentUserId)?.takeIf { it.isNotBlank() }
+        if (savedKey == null) {
+            _aiVerificationState.value = AiVerificationUiState.Failed(
+                title = "No Saved Key Found",
+                guidance = "Paste your personal API key from Google AI Studio in Step 3.",
+                detail = "Device storage has no saved API key for this account."
+            )
+            return
+        }
+        verifyAndAttachUserAiKey(savedKey, modelOption)
+    }
+
+    fun switchAiModel(modelOption: UserAiModelOption) {
+        if (!keyStore.hasApiKey(currentUserId)) {
+            openAiSetupDialog()
+            return
+        }
+        keyStore.updateModelOnly(currentUserId, modelOption)
+        val masked = keyStore.getMaskedApiKey(currentUserId).orEmpty()
+        _aiConnectionState.value = AiConnectionState.Connected(
+            modelOption = modelOption,
+            maskedKey = masked,
+            latencyMs = keyStore.getLastVerifiedLatencyMs(currentUserId)
+        )
+        _snackbarMessage.value = "Switched AI model to ${modelOption.displayName}"
+    }
+
+    fun disconnectUserAiKey() {
+        keyStore.clearCredentials(currentUserId)
+        pendingRetryAction = null
+        _aiConnectionState.value = AiConnectionState.NotConfigured
+        _aiVerificationState.value = AiVerificationUiState.Idle
+        _snackbarMessage.value = "Personal AI key removed from this device."
+    }
+
+    private fun handleAiFailure(err: Throwable, retryAction: () -> Unit): String {
+        val aiErr = err as? AiConnectionException
+        if (aiErr != null && aiErr.requiresReattachSetup) {
+            pendingRetryAction = retryAction
+            _aiConnectionState.value = AiConnectionState.Broken(
+                title = aiErr.userTitle,
+                guidance = aiErr.userGuidance,
+                technicalDetail = aiErr.localizedMessage ?: "AI connection interrupted.",
+                modelOption = keyStore.getModelOption(currentUserId),
+                maskedKey = keyStore.getMaskedApiKey(currentUserId)
+            )
+            _aiVerificationState.value = AiVerificationUiState.Idle
+            _showAiSetupDialog.value = true
+            return "${aiErr.userTitle}: ${aiErr.userGuidance}"
+        }
+        return err.localizedMessage ?: "Unable to reach Google AI right now."
+    }
+
     private fun syncInsightsAndSafetyFromCache(
         profile: UserFinanceProfile,
         metrics: FinanceDashboardMetrics,
@@ -380,7 +540,9 @@ class FinanceOsViewModel(
         } else if (
             !hasCachedInsights &&
             metrics.totalIncome > 0.0 &&
-            _insightsState.value is InsightsState.Idle
+            _insightsState.value is InsightsState.Idle &&
+            keyStore.hasApiKey(currentUserId) &&
+            _aiConnectionState.value is AiConnectionState.Connected
         ) {
             val coreCashFlowKey = "${metrics.totalIncome.toLong()}_${metrics.totalCommitments.toLong()}_${metrics.totalMonthlySavings.toLong()}_${metrics.totalMonthlyInvestments.toLong()}"
             if (lastAutoInsightHash != coreCashFlowKey) {
@@ -422,9 +584,8 @@ class FinanceOsViewModel(
                 ensureProfileExists()
                 firestoreRepo.saveCachedInsights(insights, metrics.stateHash)
             }.onFailure { err ->
-                _insightsState.value = InsightsState.Error(
-                    err.localizedMessage ?: "Unable to fetch AI insights right now."
-                )
+                val message = handleAiFailure(err) { refreshDashboardInsights() }
+                _insightsState.value = InsightsState.Error(message)
             }
         }
     }
@@ -441,9 +602,8 @@ class FinanceOsViewModel(
                 firestoreRepo.saveCachedSafetyPlan(plan)
                 awardXpAndEvaluateBadges(xpDelta = 15L, reason = "Safety plan generated")
             }.onFailure { err ->
-                _safetyPlanState.value = SafetyPlanState.Error(
-                    err.localizedMessage ?: "Unable to generate safety plan."
-                )
+                val message = handleAiFailure(err) { generateSafetyPlan() }
+                _safetyPlanState.value = SafetyPlanState.Error(message)
             }
         }
     }
@@ -500,9 +660,14 @@ class FinanceOsViewModel(
             }
         }
 
+        val isFirstOnboarding = ready?.profile?.onboardingCompleted != true
         viewModelScope.launch {
             ensureProfileExists()
-            awardXpAndEvaluateBadges(xpDelta = 60L, reason = "5-Step Money OS Setup Complete!")
+            if (isFirstOnboarding) {
+                awardXpAndEvaluateBadges(xpDelta = 60L, reason = "5-Step Money OS Setup Complete!")
+            } else {
+                _snackbarMessage.value = "Money OS cash flows updated!"
+            }
             val batchRes = firestoreRepo.replaceAllCashFlowsAndUpdateProfile(
                 existingIds = existingCashFlows.map { it.id },
                 newItems = newItems,
@@ -564,9 +729,20 @@ class FinanceOsViewModel(
         luxuryPct: Long,
         futurePct: Long
     ) {
+        val current = (uiState.value as? FinanceOsUiState.Ready)?.profile
+        val changed = current == null ||
+            current.allocationNecessitiesPct != necessitiesPct ||
+            current.allocationUsefulPct != usefulPct ||
+            current.allocationWantsPct != wantsPct ||
+            current.allocationLuxuryPct != luxuryPct ||
+            current.allocationFuturePct != futurePct
         viewModelScope.launch {
             ensureProfileExists()
-            awardXpAndEvaluateBadges(xpDelta = 15L, reason = "Allocation percentages saved")
+            if (changed) {
+                awardXpAndEvaluateBadges(xpDelta = 15L, reason = "Allocation percentages saved")
+            } else {
+                _snackbarMessage.value = "Allocation percentages confirmed."
+            }
             firestoreRepo.updateAllocations(
                 necessitiesPct, usefulPct, wantsPct, luxuryPct, futurePct
             ).onFailure {
@@ -601,8 +777,13 @@ class FinanceOsViewModel(
 
     fun fundFuturePurchase(item: FuturePurchaseItem, addAmount: Double) {
         if (addAmount <= 0.0) return
+        val newSaved = (item.savedAmount + addAmount).coerceAtMost(item.cost)
+        if (newSaved <= item.savedAmount + 0.001) {
+            _snackbarMessage.value = "${item.title} is already 100% funded!"
+            return
+        }
         viewModelScope.launch {
-            val updated = item.copy(savedAmount = (item.savedAmount + addAmount).coerceAtMost(item.cost))
+            val updated = item.copy(savedAmount = newSaved)
             awardXpAndEvaluateBadges(xpDelta = 20L, reason = "Saved toward ${item.title}")
             firestoreRepo.updateFuturePurchase(updated).onFailure {
                 _snackbarMessage.value = it.localizedMessage ?: "Failed to add savings."
@@ -611,15 +792,21 @@ class FinanceOsViewModel(
     }
 
     fun updateFuturePurchaseStatus(item: FuturePurchaseItem, newStatus: FuturePurchaseStatus) {
+        if (item.statusEnum() == newStatus) return
         viewModelScope.launch {
             val updated = item.copy(status = newStatus.name)
             when (newStatus) {
                 FuturePurchaseStatus.RECONSIDERED -> {
-                    awardXpAndEvaluateBadges(
-                        xpDelta = 35L,
-                        resistedDelta = 1L,
-                        reason = "Reconsidered ${item.title}!"
-                    )
+                    val firstTimeForItem = item.id.isNotBlank() && rewardedReconsideredPurchaseIds.add(item.id)
+                    if (firstTimeForItem) {
+                        awardXpAndEvaluateBadges(
+                            xpDelta = 35L,
+                            resistedDelta = 1L,
+                            reason = "Reconsidered ${item.title}!"
+                        )
+                    } else {
+                        _snackbarMessage.value = "${item.title} marked as Reconsidered."
+                    }
                 }
                 FuturePurchaseStatus.COOLING -> {
                     _snackbarMessage.value = "${item.title} moved to 30-day cooling period."
@@ -628,7 +815,7 @@ class FinanceOsViewModel(
                     _snackbarMessage.value = "${item.title} marked as Bought."
                 }
                 FuturePurchaseStatus.SAVING -> {
-                    _snackbarMessage.value = "${item.title} marked as Saving."
+                    _snackbarMessage.value = "${item.title} moved back to Saving."
                 }
             }
             firestoreRepo.updateFuturePurchase(updated).onFailure {
@@ -662,8 +849,13 @@ class FinanceOsViewModel(
 
     fun contributeToGoal(goal: WealthGoal, addAmount: Double) {
         if (addAmount <= 0.0) return
+        val maxAllowed = (goal.targetAmount * 2.0).coerceAtMost(10_000_000_000.0)
+        val newAmount = (goal.currentAmount + addAmount).coerceAtMost(maxAllowed)
+        if (newAmount <= goal.currentAmount + 0.001) {
+            _snackbarMessage.value = "${goal.title} is already at its tracking cap."
+            return
+        }
         viewModelScope.launch {
-            val newAmount = (goal.currentAmount + addAmount).coerceAtMost(goal.targetAmount * 2.0)
             awardXpAndEvaluateBadges(xpDelta = 25L, reason = "Funded ${goal.title}")
             firestoreRepo.updateGoalProgress(goal, newAmount).onFailure {
                 _snackbarMessage.value = it.localizedMessage ?: "Failed to update goal."
@@ -733,9 +925,19 @@ class FinanceOsViewModel(
                     }
                 }
             }.onFailure { err ->
-                _advisorState.value = PurchaseAdvisorState.Error(
-                    err.localizedMessage ?: "Could not evaluate purchase."
-                )
+                val message = handleAiFailure(err) {
+                    evaluatePurchase(
+                        itemName = safeName,
+                        cost = cost,
+                        classification = classification,
+                        improvesIncome = improvesIncome,
+                        improvesProductivity = improvesProductivity,
+                        alignsWithGoals = alignsWithGoals,
+                        canWait30Days = canWait30Days,
+                        contextNote = contextNote
+                    )
+                }
+                _advisorState.value = PurchaseAdvisorState.Error(message)
             }
         }
     }
@@ -817,9 +1019,21 @@ class FinanceOsViewModel(
         healthCoverAmount: Double,
         termCoverAmount: Double
     ) {
+        val current = (uiState.value as? FinanceOsUiState.Ready)?.profile
+        val changed = current == null ||
+            current.emergencyTargetMonths != emergencyTargetMonths ||
+            current.hasHealthInsurance != hasHealthInsurance ||
+            current.hasTermLifeInsurance != hasTermLifeInsurance ||
+            current.hasDisabilityCover != hasDisabilityCover ||
+            current.healthCoverAmount != healthCoverAmount ||
+            current.termCoverAmount != termCoverAmount
         viewModelScope.launch {
             ensureProfileExists()
-            awardXpAndEvaluateBadges(xpDelta = 20L, reason = "Uncertainty safety profile updated")
+            if (changed) {
+                awardXpAndEvaluateBadges(xpDelta = 20L, reason = "Uncertainty safety profile updated")
+            } else {
+                _snackbarMessage.value = "Safety profile confirmed."
+            }
             firestoreRepo.updateUncertaintySettings(
                 emergencyTargetMonths = emergencyTargetMonths,
                 hasHealthInsurance = hasHealthInsurance,
@@ -884,9 +1098,8 @@ class FinanceOsViewModel(
                 _advisoryReportState.value = AdvisoryReportState.Success(report, "surplus", snapshotSignature)
                 awardXpAndEvaluateBadges(xpDelta = 15L, reason = "Surplus strategy reviewed")
             }.onFailure { err ->
-                _advisoryReportState.value = AdvisoryReportState.Error(
-                    err.localizedMessage ?: "Unable to generate advisory explanation."
-                )
+                val message = handleAiFailure(err) { explainSurplusPlanWithAi(plan, assumedDebtApr) }
+                _advisoryReportState.value = AdvisoryReportState.Error(message)
             }
         }
     }
@@ -906,24 +1119,31 @@ class FinanceOsViewModel(
                 _advisoryReportState.value = AdvisoryReportState.Success(report, "debt_vs_invest", snapshotSignature)
                 awardXpAndEvaluateBadges(xpDelta = 15L, reason = "Debt vs. Invest trade-offs analyzed")
             }.onFailure { err ->
-                _advisoryReportState.value = AdvisoryReportState.Error(
-                    err.localizedMessage ?: "Unable to analyze Debt vs. Investment trade-offs."
-                )
+                val message = handleAiFailure(err) { explainDebtVsInvestWithAi(comparison) }
+                _advisoryReportState.value = AdvisoryReportState.Error(message)
             }
         }
     }
 
-    fun sendGuruMessage(prompt: String) {
+    fun sendGuruMessage(prompt: String, appendUserBubble: Boolean = true) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty() || _guruChatState.value.isStreaming) return
         val ready = uiState.value as? FinanceOsUiState.Ready ?: return
 
-        val userMsg = GuruChatMessage(id = "u_${System.currentTimeMillis()}", isUser = true, text = trimmed)
-        val priorHistory = _guruChatState.value.messages
+        val existingMessages = _guruChatState.value.messages
+        val shouldAppendUser = appendUserBubble &&
+            !(existingMessages.lastOrNull()?.isUser == true && existingMessages.lastOrNull()?.text == trimmed)
+        val updatedMessages = if (shouldAppendUser) {
+            existingMessages + GuruChatMessage(id = "u_${System.currentTimeMillis()}", isUser = true, text = trimmed)
+        } else {
+            existingMessages
+        }
+        val priorHistory = existingMessages
             .filter { it.id != "welcome" }
+            .dropLast(if (!shouldAppendUser && existingMessages.lastOrNull()?.isUser == true) 1 else 0)
             .map { (if (it.isUser) "user" else "model") to it.text }
         _guruChatState.value = _guruChatState.value.copy(
-            messages = _guruChatState.value.messages + userMsg,
+            messages = updatedMessages,
             streamingReply = "",
             isStreaming = true,
             error = null
@@ -954,11 +1174,12 @@ class FinanceOsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Guru chat streaming failed", e)
+                Log.e(TAG, "Guru chat streaming failed: ${e.message}")
+                val message = handleAiFailure(e) { sendGuruMessage(trimmed, appendUserBubble = false) }
                 _guruChatState.value = _guruChatState.value.copy(
                     streamingReply = null,
                     isStreaming = false,
-                    error = e.localizedMessage ?: "Budget Guru could not respond right now."
+                    error = message
                 )
             }
         }

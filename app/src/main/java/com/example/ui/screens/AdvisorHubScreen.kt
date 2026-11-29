@@ -30,6 +30,7 @@ import com.example.model.PurchaseClassification
 import com.example.model.PurchaseOutcome
 import com.example.model.SurplusAllocationPlan
 import com.example.viewmodel.AdvisoryReportState
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.PurchaseAdvisorState
 import com.example.viewmodel.PurchaseDraftState
@@ -43,9 +44,11 @@ fun AdvisorHubScreen(
     wealthDebtDraft: WealthDebtDraftState,
     advisoryConfig: AdvisoryProfileConfig,
     advisoryReportState: AdvisoryReportState,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     requestedSubTab: Int?,
     onSubTabConsumed: () -> Unit,
     isDesktopView: Boolean,
+    onOpenAiSetup: () -> Unit = {},
     onUpdatePurchaseDraft: ((PurchaseDraftState) -> PurchaseDraftState) -> Unit,
     onEvaluatePurchase: (
         itemName: String,
@@ -116,7 +119,9 @@ fun AdvisorHubScreen(
                     state = state,
                     advisorState = advisorState,
                     draft = purchaseDraft,
+                    aiConnectionState = aiConnectionState,
                     isDesktopView = isDesktopView,
+                    onOpenAiSetup = onOpenAiSetup,
                     onUpdateDraft = onUpdatePurchaseDraft,
                     onEvaluate = onEvaluatePurchase,
                     onActOnVerdict = onActOnVerdict,
@@ -128,7 +133,9 @@ fun AdvisorHubScreen(
                     draft = wealthDebtDraft,
                     advisoryConfig = advisoryConfig,
                     advisoryReportState = advisoryReportState,
+                    aiConnectionState = aiConnectionState,
                     isDesktopView = isDesktopView,
+                    onOpenAiSetup = onOpenAiSetup,
                     onUpdateDraft = onUpdateWealthDebtDraft,
                     onSyncLiveMetrics = onSyncLiveWealthDebt,
                     onUpdateAdvisoryConfig = onUpdateAdvisoryConfig,

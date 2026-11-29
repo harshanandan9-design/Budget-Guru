@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -65,6 +66,7 @@ import com.example.model.GuruLevel
 import com.example.model.INTEGER_INPUT_REGEX
 import com.example.ui.components.LinearAllocationBar
 import com.example.ui.theme.MonoFigureSmall
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -73,7 +75,9 @@ fun ProfileAndLevelsScreen(
     state: FinanceOsUiState.Ready,
     snackbarHostState: SnackbarHostState,
     isDesktopView: Boolean,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     onToggleDesktopView: (Boolean) -> Unit,
+    onOpenAiSetup: () -> Unit = {},
     onBack: () -> Unit,
     onSaveSettings: (displayName: String, workHours: Long, currency: String) -> Unit,
     onSignOut: () -> Unit
@@ -260,6 +264,69 @@ fun ProfileAndLevelsScreen(
                             onCheckedChange = onToggleDesktopView,
                             modifier = Modifier.testTag("profile_desktop_view_switch")
                         )
+                    }
+                }
+
+                // Personal AI Model (BYOK) Management Row
+                Surface(
+                    color = when (aiConnectionState) {
+                        is AiConnectionState.Broken -> MaterialTheme.colorScheme.errorContainer
+                        is AiConnectionState.Connected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        AiConnectionState.NotConfigured -> MaterialTheme.colorScheme.tertiaryContainer
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoAwesome,
+                                contentDescription = "Personal AI Model",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = when (aiConnectionState) {
+                                        is AiConnectionState.Connected -> "Personal AI: ${aiConnectionState.modelOption.displayName}"
+                                        is AiConnectionState.Broken -> "AI Needs Attention: ${aiConnectionState.title}"
+                                        AiConnectionState.NotConfigured -> "Personal AI Not Attached"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = when (aiConnectionState) {
+                                        is AiConnectionState.Connected -> "Key ${aiConnectionState.maskedKey} • Uses your account"
+                                        is AiConnectionState.Broken -> aiConnectionState.guidance
+                                        AiConnectionState.NotConfigured -> "Attach your free Google AI Studio key"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onOpenAiSetup,
+                            modifier = Modifier.testTag("profile_manage_ai_button")
+                        ) {
+                            Text(
+                                when (aiConnectionState) {
+                                    is AiConnectionState.Connected -> "Manage"
+                                    is AiConnectionState.Broken -> "Repair"
+                                    AiConnectionState.NotConfigured -> "Attach"
+                                }
+                            )
+                        }
                     }
                 }
 

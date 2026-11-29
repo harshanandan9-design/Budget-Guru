@@ -230,8 +230,9 @@ fun LinearAllocationBar(
     color: Color,
     modifier: Modifier = Modifier
 ) {
+    val safeTarget = if (progress.isNaN()) 0f else progress.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
+        targetValue = safeTarget,
         animationSpec = spring(),
         label = "BarProgress"
     )

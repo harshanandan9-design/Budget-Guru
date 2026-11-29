@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -83,7 +84,7 @@ fun SetupWizardDialog(
     var step by remember { mutableIntStateOf(1) }
     var currency by remember { mutableStateOf(initialCurrency) }
     var workHoursText by remember { mutableStateOf(initialWorkHours.toString()) }
-    var step1Error by remember { mutableStateOf<String?>(null) }
+    var stepError by remember { mutableStateOf<String?>(null) }
 
     val initialValues = remember(existingCashFlows) {
         val hasExisting = existingCashFlows.isNotEmpty()
@@ -252,17 +253,17 @@ fun SetupWizardDialog(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
-                                NumericField("Monthly Salary", salaryText, { salaryText = it })
+                                NumericField("Monthly Salary", salaryText, { salaryText = it; stepError = null }, Modifier.testTag("wizard_salary_input"))
                                 Spacer(modifier = Modifier.height(10.dp))
-                                NumericField("Freelance / Business / Rental / Other", otherIncomeText, { otherIncomeText = it })
+                                NumericField("Freelance / Business / Rental / Other", otherIncomeText, { otherIncomeText = it; stepError = null })
                                 Spacer(modifier = Modifier.height(10.dp))
                                 NumericField("Work Hours per Month (1-744, e.g. 160)", workHoursText, {
                                     if (it.matches(INTEGER_INPUT_REGEX)) {
                                         workHoursText = it
-                                        step1Error = null
+                                        stepError = null
                                     }
                                 })
-                        step1Error?.let { err ->
+                        stepError?.let { err ->
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -284,11 +285,15 @@ fun SetupWizardDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        NumericField("Monthly Fixed Expenses", fixedExpensesText, { fixedExpensesText = it })
+                        NumericField("Monthly Fixed Expenses", fixedExpensesText, { fixedExpensesText = it; stepError = null })
                         Spacer(modifier = Modifier.height(10.dp))
-                        NumericField("Monthly Debt / Loan / Card EMIs", debtEmiText, { debtEmiText = it })
+                        NumericField("Monthly Debt / Loan / Card EMIs", debtEmiText, { debtEmiText = it; stepError = null })
                         Spacer(modifier = Modifier.height(10.dp))
-                        NumericField("Total Remaining Debt Balance (for Net Worth)", debtBalanceText, { debtBalanceText = it })
+                        NumericField("Total Remaining Debt Balance (for Net Worth)", debtBalanceText, { debtBalanceText = it; stepError = null })
+                        stepError?.let { err ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                         SummaryBanner(
                             title = "Total Monthly Commitments",
@@ -307,9 +312,13 @@ fun SetupWizardDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        NumericField("Monthly Savings Target", monthlySavingsText, { monthlySavingsText = it })
+                        NumericField("Monthly Savings Target", monthlySavingsText, { monthlySavingsText = it; stepError = null })
                         Spacer(modifier = Modifier.height(10.dp))
-                        NumericField("Current Emergency & Cash Savings Balance", emergencyBalanceText, { emergencyBalanceText = it })
+                        NumericField("Current Emergency & Cash Savings Balance", emergencyBalanceText, { emergencyBalanceText = it; stepError = null })
+                        stepError?.let { err ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     4 -> {
                         Text(
@@ -322,9 +331,13 @@ fun SetupWizardDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        NumericField("Monthly Investment Allocation", monthlyInvestmentsText, { monthlyInvestmentsText = it })
+                        NumericField("Monthly Investment Allocation", monthlyInvestmentsText, { monthlyInvestmentsText = it; stepError = null })
                         Spacer(modifier = Modifier.height(10.dp))
-                        NumericField("Current Investment Portfolio Value", investmentBalanceText, { investmentBalanceText = it })
+                        NumericField("Current Investment Portfolio Value", investmentBalanceText, { investmentBalanceText = it; stepError = null })
+                        stepError?.let { err ->
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     5 -> {
                         Text(
@@ -370,6 +383,48 @@ fun SetupWizardDialog(
                                 FormulaLine("− Investments", formatCurrency(monthlyInvestments, currency))
                             }
                         }
+
+                        if (disposableIncome < 0.0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Warning,
+                                        contentDescription = "Negative disposable income",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Outflows exceed monthly income by ${formatCurrency(-disposableIncome, currency)}. Consider lowering monthly investment/savings targets or trimming fixed commitments first.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        if (existingCashFlows.size > 6) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Note: Applying the wizard replaces your ${existingCashFlows.size} itemized Cash Flow rows with these 6 summary rows. Expenses, Goals, and Future Buys remain untouched.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
                     }
                         }
                     }
@@ -382,7 +437,7 @@ fun SetupWizardDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     if (step > 1) {
-                        OutlinedButton(onClick = { step-- }) {
+                        OutlinedButton(onClick = { stepError = null; step-- }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Back")
@@ -394,15 +449,40 @@ fun SetupWizardDialog(
                     if (step < 5) {
                         Button(
                             onClick = {
-                                if (step == 1) {
-                                    val hrs = workHoursText.toLongOrNull()
-                                    if (hrs == null || hrs !in 1L..744L) {
-                                        step1Error = "Enter monthly work hours between 1 and 744."
-                                        return@Button
+                                val err = when (step) {
+                                    1 -> {
+                                        val hrs = workHoursText.toLongOrNull()
+                                        when {
+                                            salary > 1_000_000_000.0 || otherIncome > 1_000_000_000.0 ->
+                                                "Monthly income items cannot exceed 1,000,000,000."
+                                            hrs == null || hrs !in 1L..744L ->
+                                                "Enter monthly work hours between 1 and 744."
+                                            else -> null
+                                        }
                                     }
-                                    step1Error = null
+                                    2 -> {
+                                        if (fixedExp > 1_000_000_000.0 || debtEmi > 1_000_000_000.0 || debtBalance > 10_000_000_000.0) {
+                                            "Enter valid limits (monthly <= 1B, remaining balance <= 10B)."
+                                        } else null
+                                    }
+                                    3 -> {
+                                        if (monthlySavings > 1_000_000_000.0 || emergencyBalance > 10_000_000_000.0) {
+                                            "Enter valid limits (monthly <= 1B, balance <= 10B)."
+                                        } else null
+                                    }
+                                    4 -> {
+                                        if (monthlyInvestments > 1_000_000_000.0 || investmentBalance > 10_000_000_000.0) {
+                                            "Enter valid limits (monthly <= 1B, balance <= 10B)."
+                                        } else null
+                                    }
+                                    else -> null
                                 }
-                                step++
+                                if (err != null) {
+                                    stepError = err
+                                } else {
+                                    stepError = null
+                                    step++
+                                }
                             },
                             modifier = Modifier.testTag("wizard_next_button")
                         ) {
@@ -442,7 +522,8 @@ fun SetupWizardDialog(
 private fun NumericField(
     label: String,
     value: String,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     OutlinedTextField(
         value = value,
@@ -454,7 +535,7 @@ private fun NumericField(
         label = { Text(label) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     )
 }
 

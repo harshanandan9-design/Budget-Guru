@@ -57,6 +57,7 @@ import com.example.model.PurchaseVerdict
 import com.example.model.formatCurrency
 import com.example.ui.theme.MonoFigureMedium
 import com.example.ui.theme.MonoFigureSmall
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.PurchaseAdvisorState
 import com.example.viewmodel.PurchaseDraftState
@@ -68,7 +69,9 @@ fun PurchaseAdvisorScreen(
     state: FinanceOsUiState.Ready,
     advisorState: PurchaseAdvisorState,
     draft: PurchaseDraftState,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     isDesktopView: Boolean = false,
+    onOpenAiSetup: () -> Unit = {},
     onUpdateDraft: ((PurchaseDraftState) -> PurchaseDraftState) -> Unit,
     onEvaluate: (
         itemName: String,
@@ -234,13 +237,16 @@ fun PurchaseAdvisorScreen(
                 Spacer(modifier = Modifier.height(14.dp))
                 Button(
                     onClick = {
+                        val cleanName = draft.itemName.trim()
                         when {
-                            draft.itemName.isBlank() -> validationError = "Enter what you want to buy before evaluating."
+                            cleanName.isBlank() -> validationError = "Enter what you want to buy before evaluating."
+                            cleanName.length > 80 -> validationError = "Item name must be 80 characters or fewer."
                             cost <= 0.0 -> validationError = "Enter a valid price greater than 0."
+                            cost > 1_000_000_000.0 -> validationError = "Maximum supported price is 1,000,000,000."
                             else -> {
                                 validationError = null
                                 onEvaluate(
-                                    draft.itemName.trim(),
+                                    cleanName,
                                     cost,
                                     draft.classification,
                                     draft.improvesIncome,
@@ -316,9 +322,14 @@ fun PurchaseAdvisorScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(advisorState.message, color = MaterialTheme.colorScheme.onErrorContainer)
-                            TextButton(onClick = onReset) { Text("Dismiss") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onOpenAiSetup) {
+                                    Text("Attach / Repair AI")
+                                }
+                                TextButton(onClick = onReset) { Text("Dismiss") }
+                            }
                         }
                     }
                 }
@@ -451,6 +462,17 @@ fun PurchaseAdvisorScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (aiConnectionState !is AiConnectionState.Connected) {
+            item(key = "purchase_ai_status_banner") {
+                PersonalAiBanner(
+                    aiConnectionState = aiConnectionState,
+                    onOpenAiSetup = onOpenAiSetup,
+                    modifier = Modifier
+                        .widthIn(max = maxContainerWidth)
+                        .fillMaxWidth()
+                )
+            }
+        }
         if (isDesktopView) {
             item(key = "desktop_advisor_split") {
                 Row(

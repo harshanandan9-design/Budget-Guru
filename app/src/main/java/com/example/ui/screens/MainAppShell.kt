@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Psychology
@@ -34,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,10 +78,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.data.FinanceFirestoreRepository
 import com.example.data.GeminiAiRepository
+import com.example.data.UserAiKeyStore
 import com.example.data.signOutUser
 import com.example.model.AdvisoryProfileConfig
 import com.example.model.IncomeStability
 import com.example.model.RiskTolerance
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.FinanceOsViewModel
 import com.google.firebase.firestore.FirebaseFirestore
@@ -117,9 +123,11 @@ fun MainAppShell(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
+                val keyStore = UserAiKeyStore(app)
                 FinanceOsViewModel(
                     firestoreRepo = FinanceFirestoreRepository(db),
-                    aiRepo = GeminiAiRepository(),
+                    aiRepo = GeminiAiRepository(keyStore, currentUserId),
+                    keyStore = keyStore,
                     currentUserId = currentUserId,
                     initialDisplayName = displayName
                 )
@@ -139,6 +147,9 @@ fun MainAppShell(
     val guruChatInput by viewModel.guruChatInput.collectAsStateWithLifecycle()
     val achievement by viewModel.achievement.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val aiConnectionState by viewModel.aiConnectionState.collectAsStateWithLifecycle()
+    val showAiSetupDialog by viewModel.showAiSetupDialog.collectAsStateWithLifecycle()
+    val aiVerificationState by viewModel.aiVerificationState.collectAsStateWithLifecycle()
 
     val prefPrefix = "${currentUserId}_"
     LaunchedEffect(prefs, currentUserId) {
@@ -220,7 +231,9 @@ fun MainAppShell(
             state = readyState,
             snackbarHostState = snackbarHostState,
             isDesktopView = isDesktopView,
+            aiConnectionState = aiConnectionState,
             onToggleDesktopView = toggleDesktopView,
+            onOpenAiSetup = { viewModel.openAiSetupDialog() },
             onBack = { showProfileScreen = false },
             onSaveSettings = { name, hours, currency ->
                 viewModel.updateCurrencyAndHours(name, hours, currency)
@@ -230,11 +243,10 @@ fun MainAppShell(
                 signOutUser(credentialManager, scope, onSignOutComplete = onSignedOut)
             }
         )
-        return
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = isDesktopView || maxWidth >= 700.dp
+        val isCompactTopBar = maxWidth < 460.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
@@ -262,26 +274,76 @@ fun MainAppShell(
                     },
                     actions = {
                         FilterChip(
-                            selected = isDesktopView,
-                            onClick = { toggleDesktopView(!isDesktopView) },
+                            selected = aiConnectionState is AiConnectionState.Connected,
+                            onClick = { viewModel.openAiSetupDialog() },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = when (aiConnectionState) {
+                                    is AiConnectionState.Broken -> MaterialTheme.colorScheme.errorContainer
+                                    AiConnectionState.NotConfigured -> MaterialTheme.colorScheme.tertiaryContainer
+                                    is AiConnectionState.Connected -> MaterialTheme.colorScheme.primaryContainer
+                                },
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Filled.DesktopWindows,
-                                    contentDescription = if (isDesktopView) "Desktop View active" else "Switch to Desktop View",
+                                    imageVector = when (aiConnectionState) {
+                                        is AiConnectionState.Broken -> Icons.Filled.Warning
+                                        is AiConnectionState.Connected -> Icons.Filled.CheckCircle
+                                        AiConnectionState.NotConfigured -> Icons.Filled.AutoAwesome
+                                    },
+                                    contentDescription = "Personal AI Status",
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
                             label = {
                                 Text(
-                                    text = "Desktop",
+                                    text = when (aiConnectionState) {
+                                        is AiConnectionState.Broken -> if (isCompactTopBar) "Fix" else "Fix AI"
+                                        is AiConnectionState.Connected -> "AI"
+                                        AiConnectionState.NotConfigured -> if (isCompactTopBar) "Setup" else "Attach AI"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1
                                 )
                             },
                             modifier = Modifier
                                 .padding(end = 4.dp)
-                                .testTag("toggle_desktop_view_button")
+                                .testTag("ai_status_chip")
                         )
+                        if (isCompactTopBar) {
+                            IconButton(
+                                onClick = { toggleDesktopView(!isDesktopView) },
+                                modifier = Modifier.testTag("toggle_desktop_view_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DesktopWindows,
+                                    contentDescription = if (isDesktopView) "Switch to Mobile View" else "Switch to Desktop View",
+                                    tint = if (isDesktopView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            FilterChip(
+                                selected = isDesktopView,
+                                onClick = { toggleDesktopView(!isDesktopView) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.DesktopWindows,
+                                        contentDescription = if (isDesktopView) "Desktop View active" else "Switch to Desktop View",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = "Desktop",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .testTag("toggle_desktop_view_button")
+                            )
+                        }
                         IconButton(
                             onClick = { if (readyState != null) showSetupWizard = true },
                             enabled = readyState != null,
@@ -418,9 +480,11 @@ fun MainAppShell(
                                             0 -> DashboardScreen(
                                                 state = current,
                                                 insightsState = insightsState,
+                                                aiConnectionState = aiConnectionState,
                                                 advisoryConfig = advisoryConfig,
                                                 isDesktopView = isDesktopView,
                                                 onOpenSetupWizard = { showSetupWizard = true },
+                                                onOpenAiSetup = { viewModel.openAiSetupDialog() },
                                                 onOpenPurchaseAdvisor = {
                                                     requestedAdvisorSubTab = 0
                                                     selectedTab = 2
@@ -472,9 +536,11 @@ fun MainAppShell(
                                                 wealthDebtDraft = wealthDebtDraft,
                                                 advisoryConfig = advisoryConfig,
                                                 advisoryReportState = advisoryReportState,
+                                                aiConnectionState = aiConnectionState,
                                                 requestedSubTab = requestedAdvisorSubTab,
                                                 onSubTabConsumed = { requestedAdvisorSubTab = null },
                                                 isDesktopView = isDesktopView,
+                                                onOpenAiSetup = { viewModel.openAiSetupDialog() },
                                                 onUpdatePurchaseDraft = { transform -> viewModel.updatePurchaseDraft(transform) },
                                                 onEvaluatePurchase = { name, cost, cls, inc, prod, goal, wait, note ->
                                                     viewModel.evaluatePurchase(name, cost, cls, inc, prod, goal, wait, note)
@@ -503,7 +569,9 @@ fun MainAppShell(
                                                 chatState = guruChatState,
                                                 chatInput = guruChatInput,
                                                 safetyPlanState = safetyPlanState,
+                                                aiConnectionState = aiConnectionState,
                                                 isDesktopView = isDesktopView,
+                                                onOpenAiSetup = { viewModel.openAiSetupDialog() },
                                                 onChatInputChange = { viewModel.updateGuruChatInput(it) },
                                                 onSendGuruMessage = { msg -> viewModel.sendGuruMessage(msg) },
                                                 onUpdateUncertainty = { mos, health, term, dis, hAmt, tAmt ->
@@ -521,6 +589,7 @@ fun MainAppShell(
             }
         }
     }
+    }
 
     if (showSetupWizard && readyState != null) {
         SetupWizardDialog(
@@ -531,6 +600,28 @@ fun MainAppShell(
             onComplete = { sal, oth, fix, debtM, debtB, savM, emgB, invM, invB, hrs, cur ->
                 viewModel.completeGuidedSetup(sal, oth, fix, debtM, debtB, savM, emgB, invM, invB, hrs, cur)
                 showSetupWizard = false
+            }
+        )
+    }
+
+    if (showAiSetupDialog) {
+        AiSetupDialog(
+            connectionState = aiConnectionState,
+            verificationState = aiVerificationState,
+            onTestAndAttach = { rawKey, model ->
+                viewModel.verifyAndAttachUserAiKey(rawKey, model)
+            },
+            onTestSavedKey = { model ->
+                viewModel.verifyAndAttachSavedKey(model)
+            },
+            onSwitchModelOnly = { model ->
+                viewModel.switchAiModel(model)
+            },
+            onDisconnectKey = {
+                viewModel.disconnectUserAiKey()
+            },
+            onDismiss = {
+                viewModel.dismissAiSetupDialog()
             }
         )
     }

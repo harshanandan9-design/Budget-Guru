@@ -34,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -42,6 +43,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ import com.example.model.formatCurrency
 import com.example.ui.components.LinearAllocationBar
 import com.example.ui.components.ScoreGaugeRing
 import com.example.ui.theme.MonoFigureSmall
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.GuruChatUiState
 import com.example.viewmodel.SafetyPlanState
@@ -73,7 +76,9 @@ fun GuruAndSafetyScreen(
     chatState: GuruChatUiState,
     chatInput: String,
     safetyPlanState: SafetyPlanState,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     isDesktopView: Boolean = false,
+    onOpenAiSetup: () -> Unit = {},
     onChatInputChange: (String) -> Unit,
     onSendGuruMessage: (String) -> Unit,
     onUpdateUncertainty: (Long, Boolean, Boolean, Boolean, Double, Double) -> Unit,
@@ -110,6 +115,8 @@ fun GuruAndSafetyScreen(
                         GuruChatSection(
                             chatState = chatState,
                             inputText = chatInput,
+                            aiConnectionState = aiConnectionState,
+                            onOpenAiSetup = onOpenAiSetup,
                             onInputChange = onChatInputChange,
                             onSendMessage = onSendGuruMessage,
                             modifier = Modifier.weight(1f)
@@ -120,6 +127,8 @@ fun GuruAndSafetyScreen(
                 UncertaintyPlanningSection(
                     state = state,
                     safetyPlanState = safetyPlanState,
+                    aiConnectionState = aiConnectionState,
+                    onOpenAiSetup = onOpenAiSetup,
                     onUpdateUncertainty = onUpdateUncertainty,
                     onGenerateSafetyPlan = onGenerateSafetyPlan,
                     modifier = Modifier
@@ -159,6 +168,8 @@ fun GuruAndSafetyScreen(
                         GuruChatSection(
                             chatState = chatState,
                             inputText = chatInput,
+                            aiConnectionState = aiConnectionState,
+                            onOpenAiSetup = onOpenAiSetup,
                             onInputChange = onChatInputChange,
                             onSendMessage = onSendGuruMessage,
                             modifier = Modifier.fillMaxSize()
@@ -167,6 +178,8 @@ fun GuruAndSafetyScreen(
                         UncertaintyPlanningSection(
                             state = state,
                             safetyPlanState = safetyPlanState,
+                            aiConnectionState = aiConnectionState,
+                            onOpenAiSetup = onOpenAiSetup,
                             onUpdateUncertainty = onUpdateUncertainty,
                             onGenerateSafetyPlan = onGenerateSafetyPlan,
                             modifier = Modifier.fillMaxSize()
@@ -183,6 +196,8 @@ fun GuruAndSafetyScreen(
 private fun GuruChatSection(
     chatState: GuruChatUiState,
     inputText: String,
+    aiConnectionState: AiConnectionState,
+    onOpenAiSetup: () -> Unit,
     onInputChange: (String) -> Unit,
     onSendMessage: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -213,6 +228,15 @@ private fun GuruChatSection(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
+        if (aiConnectionState !is AiConnectionState.Connected) {
+            PersonalAiBanner(
+                aiConnectionState = aiConnectionState,
+                onOpenAiSetup = onOpenAiSetup,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -289,12 +313,16 @@ private fun GuruChatSection(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = chatState.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = chatState.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            TextButton(onClick = onOpenAiSetup) {
+                                Text("Attach / Repair AI Key")
+                            }
+                        }
                     }
                 }
             }
@@ -337,6 +365,8 @@ private fun GuruChatSection(
 private fun UncertaintyPlanningSection(
     state: FinanceOsUiState.Ready,
     safetyPlanState: SafetyPlanState,
+    aiConnectionState: AiConnectionState,
+    onOpenAiSetup: () -> Unit,
     onUpdateUncertainty: (Long, Boolean, Boolean, Boolean, Double, Double) -> Unit,
     onGenerateSafetyPlan: () -> Unit,
     modifier: Modifier = Modifier
@@ -550,18 +580,24 @@ private fun UncertaintyPlanningSection(
                     Button(
                         onClick = {
                             val months = targetMonthsText.toLongOrNull()
-                            if (months == null || months !in 1L..36L) {
-                                safetyError = "Enter an emergency fund target between 1 and 36 months."
-                            } else {
-                                safetyError = null
-                                onUpdateUncertainty(
-                                    months,
-                                    hasHealth,
-                                    hasTerm,
-                                    hasDisability,
-                                    healthCoverText.toDoubleOrNull() ?: 0.0,
-                                    termCoverText.toDoubleOrNull() ?: 0.0
-                                )
+                            val hCover = healthCoverText.toDoubleOrNull() ?: 0.0
+                            val tCover = termCoverText.toDoubleOrNull() ?: 0.0
+                            when {
+                                months == null || months !in 1L..36L ->
+                                    safetyError = "Enter an emergency fund target between 1 and 36 months."
+                                hCover > 1_000_000_000.0 || tCover > 1_000_000_000.0 ->
+                                    safetyError = "Insurance cover amounts cannot exceed 1,000,000,000."
+                                else -> {
+                                    safetyError = null
+                                    onUpdateUncertainty(
+                                        months,
+                                        hasHealth,
+                                        hasTerm,
+                                        hasDisability,
+                                        hCover,
+                                        tCover
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier
@@ -606,6 +642,9 @@ private fun UncertaintyPlanningSection(
                         }
                         is SafetyPlanState.Error -> {
                             Text(safetyPlanState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = onOpenAiSetup) {
+                                Text("Attach / Repair AI Key")
+                            }
                         }
                         is SafetyPlanState.Success -> {
                             Text(
@@ -613,6 +652,14 @@ private fun UncertaintyPlanningSection(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Normal)
                             )
                         }
+                    }
+
+                    if (aiConnectionState !is AiConnectionState.Connected && safetyPlanState !is SafetyPlanState.Error) {
+                        PersonalAiBanner(
+                            aiConnectionState = aiConnectionState,
+                            onOpenAiSetup = onOpenAiSetup,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     Button(

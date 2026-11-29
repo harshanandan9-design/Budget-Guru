@@ -900,8 +900,23 @@ private fun FuturePurchaseCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(onClick = onFund) {
-                    Text("+ Save")
+                val isFullyFunded = item.savedAmount >= item.cost
+                if (!isFullyFunded) {
+                    OutlinedButton(onClick = onFund) {
+                        Text("+ Save")
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "Funded ✓",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
 
                 if (currentStatus == FuturePurchaseStatus.BOUGHT) {
@@ -916,23 +931,21 @@ private fun FuturePurchaseCard(
                     }
                 }
 
-                // Toggles cleanly between SAVING <-> COOLING so every tap is responsive
-                if (currentStatus == FuturePurchaseStatus.COOLING) {
-                    FilledTonalButton(onClick = { onStatusChange(FuturePurchaseStatus.SAVING) }) {
-                        Text("Resume Saving")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            val next = if (currentStatus == FuturePurchaseStatus.SAVING) {
-                                FuturePurchaseStatus.COOLING
-                            } else {
-                                FuturePurchaseStatus.SAVING
-                            }
-                            onStatusChange(next)
+                when (currentStatus) {
+                    FuturePurchaseStatus.COOLING -> {
+                        FilledTonalButton(onClick = { onStatusChange(FuturePurchaseStatus.SAVING) }) {
+                            Text("Resume Saving")
                         }
-                    ) {
-                        Text("Save for Later")
+                    }
+                    FuturePurchaseStatus.SAVING -> {
+                        OutlinedButton(onClick = { onStatusChange(FuturePurchaseStatus.COOLING) }) {
+                            Text("30d Cooling")
+                        }
+                    }
+                    FuturePurchaseStatus.BOUGHT, FuturePurchaseStatus.RECONSIDERED -> {
+                        OutlinedButton(onClick = { onStatusChange(FuturePurchaseStatus.SAVING) }) {
+                            Text("Move to Saving")
+                        }
                     }
                 }
 
@@ -1052,10 +1065,14 @@ private fun AddCashFlowDialog(
             Button(onClick = {
                 val monthly = monthlyText.toDoubleOrNull() ?: 0.0
                 val balance = balanceText.toDoubleOrNull() ?: 0.0
+                val cleanTitle = title.trim()
                 when {
-                    title.isBlank() -> errorText = "Please enter a label."
+                    cleanTitle.isBlank() -> errorText = "Please enter a label."
+                    cleanTitle.length > 80 -> errorText = "Label must be 80 characters or fewer."
                     monthly <= 0.0 && balance <= 0.0 -> errorText = "Enter a monthly amount or balance greater than 0."
-                    else -> onSave(title.trim(), selectedCategory, monthly, balance)
+                    monthly > 1_000_000_000.0 -> errorText = "Monthly amount cannot exceed 1,000,000,000."
+                    balance > 10_000_000_000.0 -> errorText = "Balance cannot exceed 10,000,000,000."
+                    else -> onSave(cleanTitle, selectedCategory, monthly, balance)
                 }
             }) { Text("Save") }
         },
@@ -1122,10 +1139,14 @@ private fun AddExpenseDialog(
         confirmButton = {
             Button(onClick = {
                 val amt = amountText.toDoubleOrNull() ?: 0.0
-                if (amt <= 0.0) {
-                    errorText = "Enter an amount greater than 0."
-                } else {
-                    onSave(title.trim().ifBlank { selectedBucket.label }, selectedBucket, amt, note.trim())
+                val cleanTitle = title.trim().ifBlank { selectedBucket.label }
+                val cleanNote = note.trim()
+                when {
+                    cleanTitle.length > 80 -> errorText = "Item title must be 80 characters or fewer."
+                    cleanNote.length > 200 -> errorText = "Note must be 200 characters or fewer."
+                    amt <= 0.0 -> errorText = "Enter an amount greater than 0."
+                    amt > 1_000_000_000.0 -> errorText = "Amount cannot exceed 1,000,000,000."
+                    else -> onSave(cleanTitle, selectedBucket, amt, cleanNote)
                 }
             }) { Text("Save") }
         },
@@ -1214,12 +1235,18 @@ private fun AddFuturePurchaseDialog(
             Button(onClick = {
                 val cost = costText.toDoubleOrNull() ?: 0.0
                 val saved = savedText.toDoubleOrNull() ?: 0.0
+                val cleanTitle = title.trim()
+                val cleanDate = targetDate.trim()
+                val cleanNotes = notes.trim()
                 when {
-                    title.isBlank() -> errorText = "Please enter an item name."
+                    cleanTitle.isBlank() -> errorText = "Please enter an item name."
+                    cleanTitle.length > 80 -> errorText = "Item name must be 80 characters or fewer."
                     cost <= 0.0 -> errorText = "Estimated cost must be greater than 0."
+                    cost > 1_000_000_000.0 -> errorText = "Estimated cost cannot exceed 1,000,000,000."
                     saved > cost -> errorText = "Saved amount cannot exceed the estimated cost."
-                    targetDate.isBlank() -> errorText = "Please enter a target date (e.g. 2027-06-01)."
-                    else -> onSave(title.trim(), cost, saved, priority, targetDate.trim(), notes.trim())
+                    cleanDate.isBlank() || cleanDate.length > 30 -> errorText = "Enter a target date (1-30 chars, e.g. 2027-06-01)."
+                    cleanNotes.length > 300 -> errorText = "Notes must be 300 characters or fewer."
+                    else -> onSave(cleanTitle, cost, saved, priority, cleanDate, cleanNotes)
                 }
             }) { Text("Save Plan") }
         },

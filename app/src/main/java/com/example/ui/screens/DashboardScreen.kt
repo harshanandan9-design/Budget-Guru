@@ -81,6 +81,7 @@ import com.example.ui.theme.ChartSavings
 import com.example.ui.theme.MonoFigureLarge
 import com.example.ui.theme.MonoFigureMedium
 import com.example.ui.theme.MonoFigureSmall
+import com.example.viewmodel.AiConnectionState
 import com.example.viewmodel.FinanceOsUiState
 import com.example.viewmodel.InsightsState
 
@@ -88,9 +89,11 @@ import com.example.viewmodel.InsightsState
 fun DashboardScreen(
     state: FinanceOsUiState.Ready,
     insightsState: InsightsState,
+    aiConnectionState: AiConnectionState = AiConnectionState.NotConfigured,
     advisoryConfig: AdvisoryProfileConfig = AdvisoryProfileConfig(),
     isDesktopView: Boolean = false,
     onOpenSetupWizard: () -> Unit,
+    onOpenAiSetup: () -> Unit = {},
     onOpenPurchaseAdvisor: () -> Unit,
     onOpenAdvisoryEngine: () -> Unit = {},
     onOpenLevelsProfile: () -> Unit,
@@ -253,6 +256,8 @@ fun DashboardScreen(
                 ) {
                     AiInsightsCard(
                         insightsState = insightsState,
+                        aiConnectionState = aiConnectionState,
+                        onOpenAiSetup = onOpenAiSetup,
                         onRefreshInsights = onRefreshInsights,
                         modifier = Modifier.weight(1f)
                     )
@@ -300,6 +305,8 @@ fun DashboardScreen(
             item(key = "ai_insights_card") {
                 AiInsightsCard(
                     insightsState = insightsState,
+                    aiConnectionState = aiConnectionState,
+                    onOpenAiSetup = onOpenAiSetup,
                     onRefreshInsights = onRefreshInsights,
                     modifier = contentModifier
                 )
@@ -548,6 +555,8 @@ private fun DisciplineScoreCard(
 @Composable
 private fun AiInsightsCard(
     insightsState: InsightsState,
+    aiConnectionState: AiConnectionState,
+    onOpenAiSetup: () -> Unit,
     onRefreshInsights: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -586,6 +595,48 @@ private fun AiInsightsCard(
                 }
             }
 
+            if (aiConnectionState !is AiConnectionState.Connected) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = if (aiConnectionState is AiConnectionState.Broken) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when (aiConnectionState) {
+                                    is AiConnectionState.Broken -> aiConnectionState.title
+                                    else -> "Attach Your Personal AI Key"
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = when (aiConnectionState) {
+                                    is AiConnectionState.Broken -> aiConnectionState.guidance
+                                    else -> "Uses your own Google AI Studio key (free tier available)."
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = onOpenAiSetup) {
+                            Text(if (aiConnectionState is AiConnectionState.Broken) "Fix AI" else "Setup")
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             when (insightsState) {
@@ -612,7 +663,10 @@ private fun AiInsightsCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
-                    TextButton(onClick = onRefreshInsights) { Text("Retry") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onRefreshInsights) { Text("Retry") }
+                        TextButton(onClick = onOpenAiSetup) { Text("AI Setup / Repair") }
+                    }
                 }
                 is InsightsState.Success -> {
                     val ins: DashboardInsights = insightsState.insights
@@ -810,13 +864,19 @@ fun AddGoalDialog(
         },
         confirmButton = {
             Button(onClick = {
+                val cleanTitle = title.trim()
                 val target = targetText.toDoubleOrNull() ?: 0.0
                 val current = currentText.toDoubleOrNull() ?: 0.0
-                val year = (yearText.toLongOrNull() ?: 2030L).coerceIn(2025L, 2100L)
+                val year = yearText.toLongOrNull()
                 when {
-                    title.isBlank() -> errorText = "Please enter a goal name."
+                    cleanTitle.isBlank() -> errorText = "Please enter a goal name."
+                    cleanTitle.length > 80 -> errorText = "Goal name must be 80 characters or fewer."
                     target <= 0.0 -> errorText = "Target amount must be greater than 0."
-                    else -> onSave(title.trim(), selectedType, target, current, year)
+                    target > 10_000_000_000.0 || current > 10_000_000_000.0 ->
+                        errorText = "Amounts cannot exceed 10,000,000,000."
+                    year == null || year !in 2025L..2100L ->
+                        errorText = "Target year must be between 2025 and 2100."
+                    else -> onSave(cleanTitle, selectedType, target, current, year)
                 }
             }) {
                 Text("Save Goal")
@@ -861,10 +921,10 @@ fun ContributeAmountDialog(
         confirmButton = {
             Button(onClick = {
                 val amt = amountText.toDoubleOrNull() ?: 0.0
-                if (amt <= 0.0) {
-                    errorText = "Enter an amount greater than 0."
-                } else {
-                    onConfirm(amt)
+                when {
+                    amt <= 0.0 -> errorText = "Enter an amount greater than 0."
+                    amt > 10_000_000_000.0 -> errorText = "Contribution cannot exceed 10,000,000,000."
+                    else -> onConfirm(amt)
                 }
             }) {
                 Text("Add")
